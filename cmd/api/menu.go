@@ -8,6 +8,13 @@ import (
 	"github.com/Yabsira21/addis-eats-backend/internal/validator"
 )
 
+// @Summary      Health check
+// @Description  Service liveness check.
+// @Tags         system
+// @Produce      json
+// @Success      200  {object}  HealthResponse
+// @Failure      500  {object}  ErrorResponse
+// @Router       /v1/health [get]
 func (app *application) health(w http.ResponseWriter, r *http.Request) {
 	app.ok(w, envelope{
 		"data": map[string]string{
@@ -20,6 +27,21 @@ func (app *application) notFoundRoute(w http.ResponseWriter, r *http.Request) {
 	app.notFound(w, "the requested resource was not found")
 }
 
+// @Summary      List dishes
+// @Description  Returns a paginated list of dishes with optional fasting filter, sort, and offset or cursor pagination.
+// @Tags         dishes
+// @Produce      json
+// @Param        fasting  query     bool    false  "Filter by fasting status"
+// @Param        sort     query     string  false  "Sort order (name, price, -price)"  default(name)
+// @Param        page     query     int     false  "Page number (offset mode)"        default(1)
+// @Param        limit    query     int     false  "Page size (max 100)"              default(20)
+// @Param        after    query     string  false  "Cursor dish ID (cursor mode)"
+// @Success      200      {object}  DishListResponse
+// @Success      304      "Not Modified"
+// @Failure      400      {object}  ErrorResponse
+// @Failure      422      {object}  ValidationErrorResponse
+// @Failure      500      {object}  ErrorResponse
+// @Router       /v1/dishes [get]
 func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
 
@@ -81,7 +103,7 @@ func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			app.handleError(w, err)
+			app.handleError(w, r, err)
 			return
 		}
 
@@ -105,7 +127,7 @@ func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 
 	dishes, total, err := app.dishes.Page(q, page, limit)
 	if err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 
@@ -127,6 +149,16 @@ func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// @Summary      Get a dish
+// @Description  Get a single dish by ID with Cache-Control and ETag support.
+// @Tags         dishes
+// @Produce      json
+// @Param        id   path      string  true  "Dish ID"
+// @Success      200  {object}  DishResponse
+// @Success      304  "Not Modified"
+// @Failure      404  {object}  ErrorResponse
+// @Failure      500  {object}  ErrorResponse
+// @Router       /v1/dishes/{id} [get]
 func (app *application) showDish(w http.ResponseWriter, r *http.Request) {
 	id, err := readID(r)
 	if err != nil {
@@ -136,7 +168,7 @@ func (app *application) showDish(w http.ResponseWriter, r *http.Request) {
 
 	dish, err := app.dishes.ByID(id)
 	if err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 

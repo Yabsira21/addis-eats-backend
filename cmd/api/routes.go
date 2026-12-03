@@ -3,6 +3,9 @@ package main
 import (
 	"net/http"
 	"time"
+
+	_ "github.com/Yabsira21/addis-eats-backend/docs"
+	httpSwagger "github.com/swaggo/http-swagger"
 )
 
 // Middleware execution order (outermost -> innermost):
@@ -19,6 +22,7 @@ func (app *application) routes() http.Handler {
 	// system
 	mux.HandleFunc("GET /v1/health", app.health)
 	mux.HandleFunc("GET /v1/metrics", app.showMetrics)
+	mux.Handle("GET /swagger/", httpSwagger.WrapHandler)
 
 	// dishes
 	mux.HandleFunc("GET /v1/dishes", app.listDishes)

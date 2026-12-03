@@ -2,11 +2,23 @@ package order
 
 import (
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/Yabsira21/addis-eats-backend/internal/delivery"
 	"github.com/Yabsira21/addis-eats-backend/internal/validator"
 )
+
+// Phone is a customer phone number that redacts itself in structured logs.
+type Phone string
+
+func (p Phone) LogValue() slog.Value {
+	s := string(p)
+	if len(s) < 2 {
+		return slog.StringValue("****")
+	}
+	return slog.StringValue("********" + s[len(s)-2:])
+}
 
 var (
 	ErrEmptyOrder = errors.New("order must contain at least one item")
@@ -24,11 +36,23 @@ type Item struct {
 type Order struct {
 	ID          string    `json:"id"`
 	Area        string    `json:"area"`
-	Phone       string    `json:"phone"`
+	Phone       Phone     `json:"phone"`
 	Items       []Item    `json:"items"`
 	Status      Status    `json:"status"`
 	TotalSantim int       `json:"total_santim"`
 	PlacedAt    time.Time `json:"placed_at"`
+}
+
+// LogValue ensures logging an entire Order redacts Phone via Phone.LogValue.
+func (o Order) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("id", o.ID),
+		slog.String("area", o.Area),
+		slog.Any("phone", o.Phone),
+		slog.String("status", o.Status.String()),
+		slog.Int("total_santim", o.TotalSantim),
+		slog.Int("items_count", len(o.Items)),
+	)
 }
 
 // New constructs an Order and enforces the non-empty items invariant.
@@ -43,7 +67,7 @@ func New(area, phone string, items []Item) (Order, error) {
 
 	return Order{
 		Area:   area,
-		Phone:  phone,
+		Phone:  Phone(phone),
 		Items:  items,
 		Status: Placed,
 	}, nil

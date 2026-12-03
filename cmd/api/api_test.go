@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -83,7 +83,7 @@ func (s *largeDishStore) CursorPage(q menu.Query, after string, limit int) ([]me
 
 func newTestApp() *application {
 	return &application{
-		logger: log.New(io.Discard, "", 0),
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		dishes: menu.NewMemoryStore(),
 		orders: order.NewMemoryStore(),
 	}
@@ -105,6 +105,13 @@ func TestRoutesAndOldMenuRemoved(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected /v1/health to return 200, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/swagger/doc.json", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected /swagger/doc.json to return 200, got %d", rec.Code)
 	}
 }
 
@@ -144,7 +151,7 @@ func TestDishesCachingAndETag304(t *testing.T) {
 
 func TestDishesOffsetPagination(t *testing.T) {
 	app := &application{
-		logger: log.New(io.Discard, "", 0),
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		dishes: newLargeDishStore(125),
 		orders: order.NewMemoryStore(),
 	}

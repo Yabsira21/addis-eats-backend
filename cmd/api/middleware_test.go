@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +14,7 @@ import (
 
 func TestRecoverPanic(t *testing.T) {
 	var logBuf bytes.Buffer
-	app := &application{logger: log.New(&logBuf, "", 0)}
+	app := &application{logger: slog.New(slog.NewJSONHandler(&logBuf, nil))}
 
 	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var m map[string]int
@@ -23,7 +23,7 @@ func TestRecoverPanic(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/dishes", nil)
-	app.recoverPanic(boom).ServeHTTP(rr, req)
+	chain(boom, app.recoverPanic, app.requestID, app.logRequest).ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d, want 500", rr.Code)
@@ -31,14 +31,54 @@ func TestRecoverPanic(t *testing.T) {
 	if rr.Header().Get("Connection") != "close" {
 		t.Fatalf("expected Connection: close, got %q", rr.Header().Get("Connection"))
 	}
-	if !strings.Contains(logBuf.String(), "panic:") {
-		t.Fatalf("expected panic to be logged, got %q", logBuf.String())
+
+	reqID := rr.Header().Get("X-Request-Id")
+	if reqID == "" {
+		t.Fatal("expected X-Request-Id header even on recovered panic")
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &rec); err != nil {
+		t.Fatalf("log line is not valid JSON: %v (%s)", err, logBuf.String())
+	}
+	if rec["level"] != "ERROR" || rec["msg"] != "server error" {
+		t.Fatalf("unexpected panic log record: %+v", rec)
+	}
+}
+
+func TestTwoLinesShareRequestID(t *testing.T) {
+	var logBuf bytes.Buffer
+	app := &application{logger: slog.New(slog.NewJSONHandler(&logBuf, nil))}
+
+	failing := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app.serverError(w, r, io.EOF)
+	})
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/dishes", nil)
+	chain(failing, app.recoverPanic, app.requestID, app.logRequest).ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("got %d, want 500", rr.Code)
+	}
+	reqID := rr.Header().Get("X-Request-Id")
+	lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 log lines (error + request completed), got %d: %s", len(lines), logBuf.String())
+	}
+	for _, line := range lines {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("invalid JSON log line: %v", err)
+		}
+		if rec["request_id"] != reqID {
+			t.Fatalf("expected shared request_id %q, got %v", reqID, rec["request_id"])
+		}
 	}
 }
 
 func TestLogRequestAndRequestID(t *testing.T) {
 	var logBuf bytes.Buffer
-	app := &application{logger: log.New(&logBuf, "", 0)}
+	app := &application{logger: slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))}
 
 	notFound := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -57,14 +97,29 @@ func TestLogRequestAndRequestID(t *testing.T) {
 	if reqID == "" {
 		t.Fatal("expected X-Request-Id response header")
 	}
-	line := logBuf.String()
-	if !strings.Contains(line, "GET /v1/missing 404") || !strings.Contains(line, reqID) {
-		t.Fatalf("expected log line with real status 404 and request id %q, got %q", reqID, line)
+
+	var rec map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &rec); err != nil {
+		t.Fatalf("invalid JSON log: %v", err)
+	}
+	if rec["status"] != float64(404) || rec["request_id"] != reqID {
+		t.Fatalf("unexpected log record: %+v", rec)
+	}
+	if _, ok := rec["duration_ms"].(float64); !ok {
+		t.Fatalf("expected numeric duration_ms, got %T", rec["duration_ms"])
+	}
+
+	// /v1/health should produce no Info log noise
+	logBuf.Reset()
+	okHealth := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	chain(okHealth, app.requestID, app.logRequest).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/health", nil))
+	if logBuf.Len() != 0 {
+		t.Fatalf("expected no Info log for /v1/health, got %s", logBuf.String())
 	}
 }
 
 func TestSecureHeaders(t *testing.T) {
-	app := &application{logger: log.New(io.Discard, "", 0)}
+	app := &application{logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
 	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -86,7 +141,7 @@ func TestSecureHeaders(t *testing.T) {
 
 func TestEnableCORS(t *testing.T) {
 	app := &application{
-		logger:  log.New(io.Discard, "", 0),
+		logger:  slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		origins: []string{"http://localhost:3000"},
 	}
 

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -11,8 +11,14 @@ import (
 	"github.com/Yabsira21/addis-eats-backend/internal/order"
 )
 
+// @title           Addis Eats API
+// @version         1.0
+// @description     Food delivery API for Addis Ababa. Enabled at /swagger/ because the API is public by design.
+// @host            localhost:8080
+// @BasePath        /
+
 type application struct {
-	logger  *log.Logger
+	logger  *slog.Logger
 	dishes  menu.DishReader
 	orders  order.Store
 	origins []string
@@ -33,14 +39,31 @@ func parseOrigins(raw string) []string {
 	return out
 }
 
+func newLogger(env string) *slog.Logger {
+	var handler slog.Handler
+	if env == "development" {
+		handler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
+	} else {
+		handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	}
+	return slog.New(handler)
+}
+
 func main() {
 	addr := os.Getenv("API_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
 
+	env := os.Getenv("APP_ENV")
+	if env == "" {
+		env = "development"
+	}
+
+	logger := newLogger(env)
+
 	app := &application{
-		logger:  log.New(os.Stdout, "", log.LstdFlags),
+		logger:  logger,
 		dishes:  menu.NewMemoryStore(),
 		orders:  order.NewMemoryStore(),
 		origins: parseOrigins(os.Getenv("CORS_TRUSTED_ORIGINS")),
@@ -55,6 +78,9 @@ func main() {
 		IdleTimeout:  time.Minute,
 	}
 
-	app.logger.Printf("starting server on %s", srv.Addr)
-	app.logger.Fatal(srv.ListenAndServe())
+	app.logger.Info("starting server", "addr", srv.Addr, "env", env)
+	if err := srv.ListenAndServe(); err != nil {
+		app.logger.Error("server failed", "err", err)
+		os.Exit(1)
+	}
 }

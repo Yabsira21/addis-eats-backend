@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,7 +24,10 @@ func chain(h http.Handler, m ...middleware) http.Handler {
 
 type contextKey string
 
-const requestIDKey contextKey = "requestID"
+const (
+	requestIDKey contextKey = "requestID"
+	loggerKey    contextKey = "logger"
+)
 
 func newRequestID() string {
 	b := make([]byte, 8)
@@ -54,12 +58,22 @@ func requestIDFrom(r *http.Request) string {
 	return id
 }
 
+func (app *application) loggerFrom(r *http.Request) *slog.Logger {
+	if l, ok := r.Context().Value(loggerKey).(*slog.Logger); ok && l != nil {
+		return l
+	}
+	if app.logger != nil {
+		return app.logger
+	}
+	return slog.Default()
+}
+
 func (app *application) recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
 				w.Header().Set("Connection", "close")
-				app.serverError(w, fmt.Errorf("panic: %v", rec))
+				app.serverError(w, r, fmt.Errorf("panic: %v", rec))
 			}
 		}()
 		next.ServeHTTP(w, r)
@@ -73,14 +87,23 @@ func (app *application) requestID(next http.Handler) http.Handler {
 			id = newRequestID()
 		}
 		w.Header().Set("X-Request-Id", id)
+
+		base := app.logger
+		if base == nil {
+			base = slog.Default()
+		}
+		reqLogger := base.With("request_id", id)
+
 		ctx := context.WithValue(r.Context(), requestIDKey, id)
+		ctx = context.WithValue(ctx, loggerKey, reqLogger)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 type statusWriter struct {
 	http.ResponseWriter
-	status int
+	status  int
+	written int
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -88,15 +111,37 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+func (w *statusWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.written += n
+	return n, err
+}
+
 func (app *application) logRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
-		app.logger.Printf("%s %s %d %s %s",
-			r.Method, r.URL.Path, sw.status,
-			time.Since(start).Round(time.Millisecond),
-			requestIDFrom(r))
+
+		durationMs := time.Since(start).Milliseconds()
+		l := app.loggerFrom(r)
+		if r.URL.Path == "/v1/health" {
+			l.Debug("request completed",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", sw.status,
+				"duration_ms", durationMs,
+				"bytes", sw.written,
+			)
+			return
+		}
+		l.Info("request completed",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", sw.status,
+			"duration_ms", durationMs,
+			"bytes", sw.written,
+		)
 	})
 }
 
@@ -187,6 +232,12 @@ func (app *application) recordMetrics(next http.Handler) http.Handler {
 	})
 }
 
+// @Summary      Request metrics
+// @Description  Returns request count and total duration in ms per method and path.
+// @Tags         system
+// @Produce      json
+// @Success      200  {object}  MetricsResponse
+// @Router       /v1/metrics [get]
 func (app *application) showMetrics(w http.ResponseWriter, r *http.Request) {
 	app.ok(w, envelope{"data": app.metrics.snapshot()})
 }

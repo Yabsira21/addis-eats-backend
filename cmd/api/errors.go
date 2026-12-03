@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"runtime/debug"
 
 	"github.com/Yabsira21/addis-eats-backend/internal/menu"
 	"github.com/Yabsira21/addis-eats-backend/internal/order"
@@ -38,12 +39,17 @@ func (app *application) failedValidation(w http.ResponseWriter, fields map[strin
 	})
 }
 
-func (app *application) serverError(w http.ResponseWriter, err error) {
-	app.logger.Println("ERROR:", err)
+func (app *application) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	app.loggerFrom(r).Error("server error",
+		"err", err,
+		"method", r.Method,
+		"path", r.URL.Path,
+		"trace", string(debug.Stack()),
+	)
 	writeError(w, http.StatusInternalServerError, "internal error")
 }
 
-func (app *application) handleError(w http.ResponseWriter, err error) {
+func (app *application) handleError(w http.ResponseWriter, r *http.Request, err error) {
 	var vErr *validator.Error
 	switch {
 	case errors.As(err, &vErr):
@@ -53,6 +59,6 @@ func (app *application) handleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, order.ErrInvalidTransition):
 		app.conflict(w, "that transition is not allowed")
 	default:
-		app.serverError(w, err)
+		app.serverError(w, r, err)
 	}
 }

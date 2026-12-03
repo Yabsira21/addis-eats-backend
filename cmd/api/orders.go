@@ -65,10 +65,17 @@ func (in updateOrderRequest) Validate(v *validator.Validator) {
 	}
 }
 
+// @Summary      List orders
+// @Description  List all orders (Cache-Control: no-store).
+// @Tags         orders
+// @Produce      json
+// @Success      200  {object}  OrderListResponse
+// @Failure      500  {object}  ErrorResponse
+// @Router       /v1/orders [get]
 func (app *application) listOrders(w http.ResponseWriter, r *http.Request) {
 	orders, err := app.orders.All()
 	if err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 
@@ -76,6 +83,17 @@ func (app *application) listOrders(w http.ResponseWriter, r *http.Request) {
 	app.ok(w, envelope{"data": orders})
 }
 
+// @Summary      Place an order
+// @Description  Create a new order, normalize phone/area, validate items and quantities, and compute total in santim.
+// @Tags         orders
+// @Accept       json
+// @Produce      json
+// @Param        body  body      createOrderRequest  true  "Order payload"
+// @Success      201   {object}  OrderResponse
+// @Failure      400   {object}  ErrorResponse
+// @Failure      422   {object}  ValidationErrorResponse
+// @Failure      500   {object}  ErrorResponse
+// @Router       /v1/orders [post]
 func (app *application) createOrder(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1_048_576)
 
@@ -105,7 +123,7 @@ func (app *application) createOrder(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, menu.ErrNotFound):
 			v.AddError(fmt.Sprintf("items[%d].dish_id", i), "unknown dish")
 		case err != nil:
-			app.handleError(w, err)
+			app.handleError(w, r, err)
 			return
 		default:
 			items = append(items, order.Item{
@@ -123,17 +141,17 @@ func (app *application) createOrder(w http.ResponseWriter, r *http.Request) {
 
 	o, err := order.New(in.Area, in.Phone, items)
 	if err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 
 	if _, err := o.TotalSantimCalc(); err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 
 	if err := app.orders.Create(&o); err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 
@@ -142,6 +160,15 @@ func (app *application) createOrder(w http.ResponseWriter, r *http.Request) {
 	app.created(w, envelope{"data": o})
 }
 
+// @Summary      Get an order
+// @Description  Get a single order by ID (Cache-Control: no-store).
+// @Tags         orders
+// @Produce      json
+// @Param        id   path      string  true  "Order ID"
+// @Success      200  {object}  OrderResponse
+// @Failure      404  {object}  ErrorResponse
+// @Failure      500  {object}  ErrorResponse
+// @Router       /v1/orders/{id} [get]
 func (app *application) showOrder(w http.ResponseWriter, r *http.Request) {
 	id, err := readID(r)
 	if err != nil {
@@ -151,7 +178,7 @@ func (app *application) showOrder(w http.ResponseWriter, r *http.Request) {
 
 	o, err := app.orders.ByID(id)
 	if err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 
@@ -159,6 +186,20 @@ func (app *application) showOrder(w http.ResponseWriter, r *http.Request) {
 	app.ok(w, envelope{"data": o})
 }
 
+// @Summary      Update order status
+// @Description  Advance an order's status along the state machine.
+// @Tags         orders
+// @Accept       json
+// @Produce      json
+// @Param        id    path      string              true  "Order ID"
+// @Param        body  body      updateOrderRequest  true  "Status update"
+// @Success      200   {object}  OrderResponse
+// @Failure      400   {object}  ErrorResponse
+// @Failure      404   {object}  ErrorResponse
+// @Failure      409   {object}  ErrorResponse
+// @Failure      422   {object}  ValidationErrorResponse
+// @Failure      500   {object}  ErrorResponse
+// @Router       /v1/orders/{id} [patch]
 func (app *application) updateOrder(w http.ResponseWriter, r *http.Request) {
 	id, err := readID(r)
 	if err != nil {
@@ -186,7 +227,7 @@ func (app *application) updateOrder(w http.ResponseWriter, r *http.Request) {
 	status, _ := order.ParseStatus(*in.Status)
 	o, err := app.orders.UpdateStatus(id, status)
 	if err != nil {
-		app.handleError(w, err)
+		app.handleError(w, r, err)
 		return
 	}
 
