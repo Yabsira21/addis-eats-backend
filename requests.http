@@ -9,32 +9,61 @@ GET {{baseUrl}}/v1/dishes
 ### List dishes (offset pagination with filter, sort, and limit cap test)
 GET {{baseUrl}}/v1/dishes?fasting=true&sort=-price&page=1&limit=1000
 
-### List dishes (invalid page=0 -> 400)
-GET {{baseUrl}}/v1/dishes?page=1
+### List dishes (invalid page=0 -> 422 Unprocessable Entity)
+GET {{baseUrl}}/v1/dishes?page=0
+
+### List dishes (non-integer page=abc -> 400 Bad Request)
+GET {{baseUrl}}/v1/dishes?page=abc
 
 ### List dishes (cursor pagination)
 GET {{baseUrl}}/v1/dishes?limit=3&after=d2
 
-### List dishes (conditional GET with ETag -> 304 Not Modified)
-GET {{baseUrl}}/v1/dishes
-If-None-Match: "replace-with-etag-from-response"
-
 ### Show single dish (returns Cache-Control and ETag)
 GET {{baseUrl}}/v1/dishes/d1
 
-### Show single dish (conditional GET -> 304 Not Modified)
-GET {{baseUrl}}/v1/dishes/d1
-If-None-Match: "replace-with-etag-from-response"
-
-### Create order (returns 201 + Location: /v1/orders/{id})
+### Create order with +251 phone and items+quantity (returns 201 + Location: /v1/orders/{id})
 POST {{baseUrl}}/v1/orders
 Content-Type: application/json
 
 {
   "area": "Bole",
   "phone": "+251911223344",
-  "dish_ids": ["d1", "d2"]
+  "items": [
+    { "dish_id": "d1", "quantity": 1 },
+    { "dish_id": "d2", "quantity": 2 }
+  ]
 }
+
+### Create order with spaced phone (accepted after normalization -> 201)
+POST {{baseUrl}}/v1/orders
+Content-Type: application/json
+
+{
+  "area": "Bole",
+  "phone": "0911 22 33 44",
+  "items": [
+    { "dish_id": "d1", "quantity": 1 }
+  ]
+}
+
+### Create order with multiple bad fields (returns 422 with fields object)
+POST {{baseUrl}}/v1/orders
+Content-Type: application/json
+
+{
+  "area": "Ayat",
+  "phone": "x",
+  "items": [
+    { "dish_id": "d1", "quantity": 25 },
+    { "dish_id": "d1", "quantity": 1 }
+  ]
+}
+
+### Create order with malformed JSON (returns 400 Bad Request)
+POST {{baseUrl}}/v1/orders
+Content-Type: application/json
+
+{"area": "Bole",
 
 ### List orders (Cache-Control: no-store)
 GET {{baseUrl}}/v1/orders

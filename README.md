@@ -72,8 +72,11 @@ List dishes from the menu with filtering, sorting, and bounded pagination. Suppo
   ```
 - **Success (Conditional):** `304 Not Modified` (empty body when `If-None-Match` matches `ETag`)
 - **Failures:**
-  - `400 Bad Request` -> `fasting` is not `true`/`false`, unknown `sort` value, `page < 1` or non-integer, `limit < 1` or non-integer, combining `page` and `after`, or unknown `after` cursor ID.
+  - `400 Bad Request` -> unparseable query syntax (`fasting` is not `true`/`false`, `page` or `limit` is not an integer).
+  - `422 Unprocessable Entity` -> valid syntax, invalid values: unknown `sort` value, `page < 1`, `limit < 1`, combining `page` and `after`, or unknown `after` cursor ID.
   - `500 Internal Server Error` -> unexpected store failure.
+
+> **Why 400 vs. 422 on `GET /v1/dishes`:** Syntax failures (`page=abc`, `fasting=maybe`) cannot be parsed into typed values and return `400 Bad Request` ("I could not read you"). Once parsed cleanly, semantic/rule failures (`page=0`, `limit=-1`, `sort=invalid`) are checked by `internal/validator` and return `422 Unprocessable Entity` ("I read you and the answer is no") with a machine-readable `fields` map.
 
 ---
 
@@ -101,6 +104,8 @@ Get a single dish by ID.
 
 Place a new order and compute `total_santim` (subtotal + 5% service fee + area delivery fee if subtotal < 50,000 santim).
 
+> **Breaking Change (Day 58):** Replaced `dish_ids` with `items` (`[{ "dish_id": "...", "quantity": 1..20 }]`) and moved unserved `area` / unknown `dish_id` from `400` to `422`.
+
 - **Version:** `v1` (Sunset: none)
 - **Headers:** `Cache-Control: no-store`, `Location: /v1/orders/{id}`
 - **Request Body:**
@@ -108,28 +113,36 @@ Place a new order and compute `total_santim` (subtotal + 5% service fee + area d
   {
     "area": "Bole",
     "phone": "+251911223344",
-    "dish_ids": ["d1", "d2"]
+    "items": [
+      { "dish_id": "d1", "quantity": 1 },
+      { "dish_id": "d2", "quantity": 2 }
+    ]
   }
   ```
-  - `area` (`string`, required): `Bole`, `Kazanchis`, `Piassa`, or `Megenagna`
-  - `phone` (`string`, required)
-  - `dish_ids` (`[]string`, required, non-empty)
+  - `area` (`string`, required, trimmed): `Bole`, `Kazanchis`, `Piassa`, or `Megenagna`
+  - `phone` (`string`, required): Ethiopian mobile (`09...` or `07...`, 10 digits; spaces, hyphens, and leading `+251` are normalized before validation)
+  - `items` (`[]object`, required, 1–50 items, unique `dish_id`):
+    - `dish_id` (`string`, required): existing dish ID
+    - `quantity` (`int`, required): `1` to `20`
 - **Success:** `201 Created` (`Location: /v1/orders/{id}`)
   ```json
   {
     "data": {
       "id": "o-a1b2",
       "area": "Bole",
-      "phone": "+251911223344",
-      "items": [...],
+      "phone": "0911223344",
+      "items": [
+        { "dish_id": "d1", "name": "Doro Wat", "price_santim": 18500, "quantity": 1 }
+      ],
       "status": "placed",
-      "total_santim": 35025,
+      "total_santim": 22425,
       "placed_at": "2026-12-04T00:00:00Z"
     }
   }
   ```
 - **Failures:**
-  - `400 Bad Request` -> malformed JSON, unknown fields, empty `dish_ids`, unknown dish ID, or unserved `area`.
+  - `400 Bad Request` -> malformed JSON, unknown fields, or body over 1 MiB.
+  - `422 Unprocessable Entity` -> validation failure with `error.fields` keyed by JSON path (e.g. `phone`, `area`, `items`, `items[0].dish_id`, `items[2].quantity`).
   - `500 Internal Server Error` -> unexpected store failure.
 
 ---
@@ -189,9 +202,10 @@ Valid transitions:
   { "data": { "id": "o-a1b2", "status": "accepted", ... } }
   ```
 - **Failures:**
-  - `400 Bad Request` -> malformed JSON, unknown fields, missing `status`, or unrecognized status value.
+  - `400 Bad Request` -> malformed JSON or unknown fields.
   - `404 Not Found` -> malformed `id` or order does not exist.
   - `409 Conflict` -> valid status value that violates the state machine (e.g., `delivered` -> `cooking`).
+  - `422 Unprocessable Entity` -> missing `status` or unrecognized status value (with `error.fields.status`).
   - `500 Internal Server Error` -> unexpected store failure.
 
 ---
