@@ -185,12 +185,19 @@ func TestDishesOffsetPagination(t *testing.T) {
 		t.Fatalf("expected limit capped at 100, got len=%d meta=%+v", len(resp.Data), resp.Meta)
 	}
 
-	// page=0 returns 400
+	// page=0 returns 422 (validated rule), page=abc returns 400 (malformed syntax)
 	req = httptest.NewRequest(http.MethodGet, "/v1/dishes?page=0", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for page=0, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/dishes?page=abc", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for page=0, got %d", rec.Code)
+		t.Fatalf("expected 400 for page=abc, got %d", rec.Code)
 	}
 }
 
@@ -227,8 +234,8 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 	app := newTestApp()
 	h := app.routes()
 
-	// Create an order
-	body := `{"area":"Bole","phone":"+251911223344","dish_ids":["d1","d2"]}`
+	// Create an order with +251 phone and items+quantity
+	body := `{"area":"Bole","phone":"+251911223344","items":[{"dish_id":"d1","quantity":1},{"dish_id":"d2","quantity":2}]}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -238,6 +245,44 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 	loc := rec.Header().Get("Location")
 	if loc == "" {
 		t.Fatal("expected Location header")
+	}
+
+	// Spaced phone is also accepted after normalization
+	bodySpaced := `{"area":"Bole","phone":"0911 22 33 44","items":[{"dish_id":"d1","quantity":1}]}`
+	req = httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(bodySpaced))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for spaced phone, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Malformed JSON still returns 400, not 422
+	req = httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(`{"area":"Bole",`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for malformed JSON, got %d", rec.Code)
+	}
+
+	// Three bad fields in one request -> 422 with all three in fields
+	badBody := `{"area":"Ayat","phone":"x","items":[{"dish_id":"d1","quantity":1},{"dish_id":"d2","quantity":1},{"dish_id":"d3","quantity":25}]}`
+	req = httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(badBody))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for invalid fields, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var errResp struct {
+		Error struct {
+			Message string            `json:"message"`
+			Fields  map[string]string `json:"fields"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+		t.Fatal(err)
+	}
+	if errResp.Error.Fields["area"] == "" || errResp.Error.Fields["phone"] == "" || errResp.Error.Fields["items[2].quantity"] == "" {
+		t.Fatalf("expected area, phone, and items[2].quantity in fields, got %+v", errResp.Error.Fields)
 	}
 
 	// GET /v1/orders/{id} has Cache-Control: no-store
@@ -251,12 +296,12 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 		t.Fatalf("expected Cache-Control no-store, got %q", cc)
 	}
 
-	// Missing status -> 400
+	// Missing status -> 422
 	req = httptest.NewRequest(http.MethodPatch, loc, bytes.NewBufferString(`{}`))
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for missing status, got %d", rec.Code)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for missing status, got %d", rec.Code)
 	}
 
 	// Advance placed -> accepted -> cooking -> on_the_way -> delivered
