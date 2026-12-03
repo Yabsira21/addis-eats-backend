@@ -49,3 +49,55 @@ func (s *MemoryStore) Filter(q Query) ([]Dish, error) {
 
 	return ApplyQuery(s.dishes, q), nil
 }
+
+func (s *MemoryStore) Page(q Query, page, limit int) ([]Dish, int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	filtered := ApplyQuery(s.dishes, q)
+	total := len(filtered)
+	offset := (page - 1) * limit
+	if offset >= total {
+		return []Dish{}, total, nil
+	}
+
+	end := min(offset+limit, total)
+	out := make([]Dish, end-offset)
+	copy(out, filtered[offset:end])
+	return out, total, nil
+}
+
+func (s *MemoryStore) CursorPage(q Query, after string, limit int) ([]Dish, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	filtered := ApplyQuery(s.dishes, q)
+	start := 0
+	if after != "" {
+		found := false
+		for i, d := range filtered {
+			if d.ID == after {
+				start = i + 1
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, "", ErrInvalidCursor
+		}
+	}
+
+	if start >= len(filtered) {
+		return []Dish{}, "", nil
+	}
+
+	end := min(start+limit, len(filtered))
+	out := make([]Dish, end-start)
+	copy(out, filtered[start:end])
+
+	nextCursor := ""
+	if end < len(filtered) && len(out) > 0 {
+		nextCursor = out[len(out)-1].ID
+	}
+	return out, nextCursor, nil
+}

@@ -40,19 +40,76 @@ func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dishes, err := app.dishes.Filter(menu.Query{
+	limit, err := readInt(qs, "limit", 20)
+	if err != nil || limit < 1 {
+		app.badRequest(w, "limit must be a positive number")
+		return
+	}
+	limit = min(limit, 100)
+
+	q := menu.Query{
 		Fasting: fastingPtr,
 		Sort:    sortBy,
-	})
+	}
+
+	if qs.Has("after") {
+		if qs.Has("page") {
+			app.badRequest(w, "cannot combine page and after parameters")
+			return
+		}
+		after := qs.Get("after")
+		dishes, nextCursor, err := app.dishes.CursorPage(q, after, limit)
+		if errors.Is(err, menu.ErrInvalidCursor) {
+			app.badRequest(w, "unknown after cursor")
+			return
+		}
+		if err != nil {
+			app.serverError(w, err)
+			return
+		}
+
+		meta := map[string]any{
+			"limit":   limit,
+			"sort":    sortBy,
+			"filters": filters,
+		}
+		if nextCursor != "" {
+			meta["next_cursor"] = nextCursor
+		} else {
+			meta["next_cursor"] = nil
+		}
+
+		writeCacheableJSON(w, r, 60, envelope{
+			"data": dishes,
+			"meta": meta,
+		})
+		return
+	}
+
+	page, err := readInt(qs, "page", 1)
+	if err != nil || page < 1 {
+		app.badRequest(w, "page must be a positive number")
+		return
+	}
+
+	dishes, total, err := app.dishes.Page(q, page, limit)
 	if err != nil {
 		app.serverError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, envelope{
+	pages := 0
+	if total > 0 {
+		pages = (total + limit - 1) / limit
+	}
+
+	writeCacheableJSON(w, r, 60, envelope{
 		"data": dishes,
 		"meta": map[string]any{
-			"count":   len(dishes),
+			"page":    page,
+			"limit":   limit,
+			"total":   total,
+			"pages":   pages,
 			"sort":    sortBy,
 			"filters": filters,
 		},
@@ -73,6 +130,6 @@ func (app *application) showDish(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		app.serverError(w, err)
 	default:
-		writeJSON(w, http.StatusOK, envelope{"data": dish})
+		writeCacheableJSON(w, r, 60, envelope{"data": dish})
 	}
 }

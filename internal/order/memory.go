@@ -12,6 +12,7 @@ type Store interface {
 	Create(o *Order) error
 	ByID(id string) (Order, error)
 	All() ([]Order, error)
+	UpdateStatus(id string, status Status) (Order, error)
 }
 
 type MemoryStore struct {
@@ -70,4 +71,19 @@ func (s *MemoryStore) All() ([]Order, error) {
 		}
 	}
 	return out, nil
+}
+
+func (s *MemoryStore) UpdateStatus(id string, status Status) (Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	o, ok := s.orders[id]
+	if !ok || o == nil {
+		return Order{}, ErrNotFound
+	}
+	if !CanTransition(o.Status, status) {
+		return Order{}, ErrInvalidTransition
+	}
+	o.Status = status
+	return *o, nil
 }

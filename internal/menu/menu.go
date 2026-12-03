@@ -6,7 +6,10 @@ import (
 	"strings"
 )
 
-var ErrNotFound = errors.New("dish not found")
+var (
+	ErrNotFound      = errors.New("dish not found")
+	ErrInvalidCursor = errors.New("invalid cursor")
+)
 
 type Dish struct {
 	ID          string `json:"id"`
@@ -34,6 +37,8 @@ type DishReader interface {
 	All() ([]Dish, error)
 	ByID(id string) (Dish, error)
 	Filter(q Query) ([]Dish, error)
+	Page(q Query, page, limit int) ([]Dish, int, error)
+	CursorPage(q Query, after string, limit int) ([]Dish, string, error)
 }
 
 func ApplyQuery(dishes []Dish, q Query) []Dish {
