@@ -2,8 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 )
+
+var errInvalidID = errors.New("invalid id")
 
 type envelope map[string]any
 
@@ -38,4 +43,45 @@ func (app *application) notFound(w http.ResponseWriter, message string) {
 func (app *application) serverError(w http.ResponseWriter, err error) {
 	app.logger.Println("ERROR:", err)
 	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+func isIDChar(c rune) bool {
+	return (c >= 'a' && c <= 'z') ||
+		(c >= 'A' && c <= 'Z') ||
+		(c >= '0' && c <= '9') ||
+		c == '-' ||
+		c == '_'
+}
+
+func readID(r *http.Request) (string, error) {
+	id := r.PathValue("id")
+	if id == "" || len(id) > 32 {
+		return "", errInvalidID
+	}
+	for _, c := range id {
+		if !isIDChar(c) {
+			return "", errInvalidID
+		}
+	}
+	return id, nil
+}
+
+func readString(qs url.Values, key, def string) string {
+	v := qs.Get(key)
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+func readBool(qs url.Values, key string) (bool, bool) {
+	v := qs.Get(key)
+	if v == "" {
+		return false, false
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, false
+	}
+	return b, true
 }

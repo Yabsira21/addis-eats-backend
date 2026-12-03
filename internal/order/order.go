@@ -8,14 +8,17 @@ import (
 	"github.com/Yabsira21/addis-eats-backend/internal/menu"
 )
 
-var ErrEmptyOrder = errors.New("order must contain at least one item")
+var (
+	ErrEmptyOrder = errors.New("order must contain at least one item")
+	ErrNotFound   = errors.New("order not found")
+)
 
 type Order struct {
 	ID          string      `json:"id"`
 	Area        string      `json:"area"`
 	Phone       string      `json:"phone"`
 	Items       []menu.Dish `json:"items"`
-	Status      string      `json:"status"`
+	Status      Status      `json:"status"`
 	TotalSantim int         `json:"total_santim"`
 	PlacedAt    time.Time   `json:"placed_at"`
 }
@@ -25,7 +28,7 @@ func New(area, phone string, items []menu.Dish) Order {
 		Area:   area,
 		Phone:  phone,
 		Items:  items,
-		Status: "placed",
+		Status: Placed,
 	}
 }
 

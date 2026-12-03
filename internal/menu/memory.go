@@ -42,3 +42,10 @@ func (s *MemoryStore) ByID(id string) (Dish, error) {
 	}
 	return Dish{}, ErrNotFound
 }
+
+func (s *MemoryStore) Filter(q Query) ([]Dish, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return ApplyQuery(s.dishes, q), nil
+}

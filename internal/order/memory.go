@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-
 type Store interface {
 	Create(o *Order) error
+	ByID(id string) (Order, error)
 	All() ([]Order, error)
 }
 
@@ -46,6 +46,17 @@ func (s *MemoryStore) Create(o *Order) error {
 	o.PlacedAt = time.Now().UTC()
 	s.orders[o.ID] = o
 	return nil
+}
+
+func (s *MemoryStore) ByID(id string) (Order, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	o, ok := s.orders[id]
+	if !ok || o == nil {
+		return Order{}, ErrNotFound
+	}
+	return *o, nil
 }
 
 func (s *MemoryStore) All() ([]Order, error) {
