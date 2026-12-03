@@ -1,0 +1,59 @@
+@baseUrl = http://localhost:8080
+
+### Health check
+GET {{baseUrl}}/v1/health
+
+### List dishes (default offset pagination: page=1, limit=20)
+GET {{baseUrl}}/v1/dishes
+
+### List dishes (offset pagination with filter, sort, and limit cap test)
+GET {{baseUrl}}/v1/dishes?fasting=true&sort=-price&page=1&limit=1000
+
+### List dishes (invalid page=0 -> 400)
+GET {{baseUrl}}/v1/dishes?page=1
+
+### List dishes (cursor pagination)
+GET {{baseUrl}}/v1/dishes?limit=3&after=d2
+
+### List dishes (conditional GET with ETag -> 304 Not Modified)
+GET {{baseUrl}}/v1/dishes
+If-None-Match: "replace-with-etag-from-response"
+
+### Show single dish (returns Cache-Control and ETag)
+GET {{baseUrl}}/v1/dishes/d1
+
+### Show single dish (conditional GET -> 304 Not Modified)
+GET {{baseUrl}}/v1/dishes/d1
+If-None-Match: "replace-with-etag-from-response"
+
+### Create order (returns 201 + Location: /v1/orders/{id})
+POST {{baseUrl}}/v1/orders
+Content-Type: application/json
+
+{
+  "area": "Bole",
+  "phone": "+251911223344",
+  "dish_ids": ["d1", "d2"]
+}
+
+### List orders (Cache-Control: no-store)
+GET {{baseUrl}}/v1/orders
+
+### Show order (Cache-Control: no-store)
+GET {{baseUrl}}/v1/orders/o-1234
+
+### Advance order status (PATCH -> 200 OK)
+PATCH {{baseUrl}}/v1/orders/o-1234
+Content-Type: application/json
+
+{
+  "status": "accepted"
+}
+
+### Illegal order status transition (e.g. delivered -> cooking -> 409 Conflict)
+PATCH {{baseUrl}}/v1/orders/o-1234
+Content-Type: application/json
+
+{
+  "status": "cooking"
+}

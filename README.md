@@ -1,14 +1,296 @@
 # Addis Eats API
 
-REST API backend for **Addis Eats**
+REST API backend for **Addis Eats** (`v1`).
 
-## Endpoints
+## Architecture & Versioning Decisions
 
-| `GET` | `/health` | Service liveness check | `200 OK` |
-| `GET` | `/menu` | List all dishes (prices in integer santim) | `200 OK` |
-| `GET` | `/menu/{id}` | Get a single dish by ID | `200 OK` (`404` if not found) |
-| `POST` | `/orders` | Place an order and compute total in santim | `201 Created` (`Location: /orders/{id}`) |
+- **REST Maturity Level:** Level 2 (resources, HTTP methods, and meaningful status codes). Level 3 (HATEOAS hypermedia links) is intentionally omitted because Addis Eats clients are built against this documented contract rather than discovering transitions at runtime; HATEOAS pays off mainly for public APIs whose clients you do not control.
+- **Versioning Strategy:** URL path versioning (`/v1/...`) from the first release. Prefixing with `/v1` makes the version explicit in logs, `curl` calls, and caches. Sunset date for `v1`: **none** (active).
+- **Statelessness & Caching:** No client session state is held in process memory. Public menu reads (`GET /v1/dishes`, `GET /v1/dishes/{id}`) return `Cache-Control: public, max-age=60` and an `ETag` supporting `If-None-Match` (`304 Not Modified`). Order endpoints return `Cache-Control: no-store`.
+
+---
+
+## Endpoints (`v1`)
+
+### `GET /v1/health`
+
+Service liveness check.
+
+- **Version:** `v1` (Sunset: none)
+- **Success:** `200 OK`
+  ```json
+  { "data": { "status": "ok" } }
+  ```
+- **Failures:** None under normal operation (`500` on unexpected server error).
+
+---
+
+### `GET /v1/dishes`
+
+List dishes from the menu with filtering, sorting, and bounded pagination. Supports **offset** mode (`page` + `limit`) and **cursor** mode (`after` + `limit`).
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: public, max-age=60`, `ETag: "<hash>"` (supports `If-None-Match` -> `304 Not Modified` with empty body)
+
+| Param | Type | Default | Max | Notes |
+|---|---|---|---|---|
+| `fasting` | `bool` | absent | — | `true` or `false` |
+| `sort` | `enum` | `name` | — | Allowed: `name`, `price`, `-price` |
+| `page` | `int` | `1` | — | Offset mode (`>= 1`). Cannot be combined with `after`. |
+| `limit` | `int` | `20` | `100` | Must be `>= 1`. Values `> 100` are clamped to `100`. |
+| `after` | `string` | absent | — | Cursor mode: dish ID to start after. Cannot be combined with `page`. |
+
+- **Success (Offset Mode):** `200 OK`
+  ```json
+  {
+    "data": [
+      { "id": "d8", "name": "Bayeinetu", "price_santim": 16000, "is_fasting": true }
+    ],
+    "meta": {
+      "page": 1,
+      "limit": 20,
+      "total": 8,
+      "pages": 1,
+      "sort": "name",
+      "filters": {}
+    }
+  }
+  ```
+- **Success (Cursor Mode):** `200 OK` (no `total` or `pages` in `meta`)
+  ```json
+  {
+    "data": [
+      { "id": "d1", "name": "Doro Wat", "price_santim": 18500, "is_fasting": false }
+    ],
+    "meta": {
+      "limit": 1,
+      "next_cursor": "d1",
+      "sort": "name",
+      "filters": {}
+    }
+  }
+  ```
+- **Success (Conditional):** `304 Not Modified` (empty body when `If-None-Match` matches `ETag`)
+- **Failures:**
+  - `400 Bad Request` -> `fasting` is not `true`/`false`, unknown `sort` value, `page < 1` or non-integer, `limit < 1` or non-integer, combining `page` and `after`, or unknown `after` cursor ID.
+  - `500 Internal Server Error` -> unexpected store failure.
+
+---
+
+### `GET /v1/dishes/{id}`
+
+Get a single dish by ID.
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: public, max-age=60`, `ETag: "<hash>"` (supports `If-None-Match` -> `304 Not Modified`)
+- **Path Params:** `id` (`string`, 1–32 chars, `[a-zA-Z0-9_-]`)
+- **Success:** `200 OK`
+  ```json
+  {
+    "data": { "id": "d1", "name": "Doro Wat", "price_santim": 18500, "is_fasting": false }
+  }
+  ```
+- **Success (Conditional):** `304 Not Modified` (empty body when `If-None-Match` matches `ETag`)
+- **Failures:**
+  - `404 Not Found` -> malformed `id` or dish does not exist.
+  - `500 Internal Server Error` -> unexpected store failure.
+
+---
+
+### `POST /v1/orders`
+
+Place a new order and compute `total_santim` (subtotal + 5% service fee + area delivery fee if subtotal < 50,000 santim).
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: no-store`, `Location: /v1/orders/{id}`
+- **Request Body:**
+  ```json
+  {
+    "area": "Bole",
+    "phone": "+251911223344",
+    "dish_ids": ["d1", "d2"]
+  }
+  ```
+  - `area` (`string`, required): `Bole`, `Kazanchis`, `Piassa`, or `Megenagna`
+  - `phone` (`string`, required)
+  - `dish_ids` (`[]string`, required, non-empty)
+- **Success:** `201 Created` (`Location: /v1/orders/{id}`)
+  ```json
+  {
+    "data": {
+      "id": "o-a1b2",
+      "area": "Bole",
+      "phone": "+251911223344",
+      "items": [...],
+      "status": "placed",
+      "total_santim": 35025,
+      "placed_at": "2026-12-04T00:00:00Z"
+    }
+  }
+  ```
+- **Failures:**
+  - `400 Bad Request` -> malformed JSON, unknown fields, empty `dish_ids`, unknown dish ID, or unserved `area`.
+  - `500 Internal Server Error` -> unexpected store failure.
+
+---
+
+### `GET /v1/orders`
+
+List all orders.
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: no-store`
+- **Success:** `200 OK`
+  ```json
+  { "data": [ ... ] }
+  ```
+- **Failures:**
+  - `500 Internal Server Error` -> unexpected store failure.
+
+---
+
+### `GET /v1/orders/{id}`
+
+Get a single order by ID.
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: no-store`
+- **Path Params:** `id` (`string`, 1–32 chars, `[a-zA-Z0-9_-]`)
+- **Success:** `200 OK`
+  ```json
+  { "data": { "id": "o-a1b2", "status": "placed", ... } }
+  ```
+- **Failures:**
+  - `404 Not Found` -> malformed `id` or order does not exist.
+  - `500 Internal Server Error` -> unexpected store failure.
+
+---
+
+### `PATCH /v1/orders/{id}`
+
+Advance an order's status. Only `status` is accepted.
+
+Valid transitions:
+- `placed` -> `accepted` | `cancelled`
+- `accepted` -> `cooking` | `cancelled`
+- `cooking` -> `on_the_way` | `cancelled`
+- `on_the_way` -> `delivered`
+- `delivered`, `cancelled` -> terminal (no transitions allowed)
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: no-store`
+- **Path Params:** `id` (`string`, 1–32 chars, `[a-zA-Z0-9_-]`)
+- **Request Body:**
+  ```json
+  { "status": "accepted" }
+  ```
+- **Success:** `200 OK`
+  ```json
+  { "data": { "id": "o-a1b2", "status": "accepted", ... } }
+  ```
+- **Failures:**
+  - `400 Bad Request` -> malformed JSON, unknown fields, missing `status`, or unrecognized status value.
+  - `404 Not Found` -> malformed `id` or order does not exist.
+  - `409 Conflict` -> valid status value that violates the state machine (e.g., `delivered` -> `cooking`).
+  - `500 Internal Server Error` -> unexpected store failure.
+
+---
+
+## Designed Resource (Day 57 Homework — Couriers, Design Only)
+
+> Not yet implemented in Go (scheduled for Day 64).
+
+### `GET /v1/couriers`
+
+List couriers with optional availability/zone filtering and bounded offset pagination.
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: no-store`
+
+| Param | Type | Default | Max | Notes |
+|---|---|---|---|---|
+| `available` | `bool` | absent | — | Filter by availability (`true` / `false`) |
+| `zone` | `string` | absent | — | Delivery area (`Bole`, `Kazanchis`, `Piassa`, `Megenagna`) |
+| `page` | `int` | `1` | — | Must be `>= 1` |
+| `limit` | `int` | `20` | `100` | Clamped to `100` |
+
+- **Success:** `200 OK`
+  ```json
+  {
+    "data": [
+      { "id": "c-1a2b", "name": "Abebe Bikila", "phone": "+251911000111", "zone": "Bole", "available": true }
+    ],
+    "meta": { "page": 1, "limit": 20, "total": 1, "pages": 1 }
+  }
+  ```
+- **Failures:**
+  - `400 Bad Request` -> invalid `available` boolean, `page < 1`, or `limit < 1`.
+
+### `POST /v1/couriers`
+
+Register a new courier.
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: no-store`, `Location: /v1/couriers/{id}`
+- **Request Body:**
+  ```json
+  { "name": "Abebe Bikila", "phone": "+251911000111", "zone": "Bole" }
+  ```
+- **Success:** `201 Created` (`Location: /v1/couriers/{id}`)
+  ```json
+  {
+    "data": { "id": "c-1a2b", "name": "Abebe Bikila", "phone": "+251911000111", "zone": "Bole", "available": true }
+  }
+  ```
+- **Failures:**
+  - `400 Bad Request` -> malformed JSON or unknown fields.
+  - `422 Unprocessable Entity` -> missing `name`, invalid Ethiopian `phone`, or unserved `zone`.
+
+### `PATCH /v1/couriers/{id}`
+
+Partially update a courier's `zone` or `available` status (using pointer fields so `available: false` is distinguished from omitted).
+
+- **Version:** `v1` (Sunset: none)
+- **Headers:** `Cache-Control: no-store`
+- **Path Params:** `id` (`string`, 1–32 chars, `[a-zA-Z0-9_-]`)
+- **Request Body:** (at least one field required)
+  ```json
+  { "available": false, "zone": "Piassa" }
+  ```
+- **Success:** `200 OK`
+  ```json
+  {
+    "data": { "id": "c-1a2b", "name": "Abebe Bikila", "phone": "+251911000111", "zone": "Piassa", "available": false }
+  }
+  ```
+- **Failures:**
+  - `400 Bad Request` -> malformed JSON, unknown fields, or empty patch body.
+  - `404 Not Found` -> malformed `id` or courier does not exist.
+  - `422 Unprocessable Entity` -> unserved `zone`.
+
+---
+
+## Day 57 Homework Notes
+
+### 1. Offset vs. Cursor Pagination (Which One to Keep)
+
+If I could keep only one pagination mode for `GET /v1/dishes`, I would keep **offset pagination** (`?page=2&limit=20`). The Addis Eats menu is small and changes infrequently, so the classic weaknesses of offset pagination—skipping 100,000 rows at deep pages and items shifting under high-frequency concurrent inserts—do not meaningfully affect `/v1/dishes`. At the same time, offset pagination gives clients `total` and `pages`, which a restaurant dashboard or mobile menu needs to render page numbers and jump directly to a page.
+
+Cursor pagination (`?after={id}&limit=20`) would be the better choice for a fast-growing, high-churn collection like live `GET /v1/orders` feeds, where constant-time key seeking and stability under concurrent writes matter more than page numbers. For the menu catalog, however, offset pagination is simpler for clients, supports arbitrary page jumps, and matches the domain's actual read pattern.
+
+### 2. Three API Changes (Additive, Breaking, and Deceptively Breaking)
+
+1. **Additive — Adding `"prep_minutes": 15` to `GET /v1/dishes/{id}` response:**
+   A client written yesterday ignores unknown JSON keys and continues reading `id`, `name`, `price_santim`, and `is_fasting` without error.
+2. **Breaking — Renaming `price_santim` to `price` (and `/menu` to `/dishes`):**
+   Every client written yesterday expects `price_santim` (and `/menu`); reading the old key yields `0` / `undefined`, and calling `/menu` returns `404 Not Found`.
+3. **Looks Additive, Actually Breaking — Adding a new required field `delivery_note` or tightening validation (e.g., rejecting orders without a `+251` phone prefix or capping `dish_ids` to 5):**
+   No existing field was removed or renamed, so it looks harmless in a diff, but requests from yesterday's client that omit `delivery_note` or send local `09...` numbers now fail with `400`/`422`.
+
+---
 
 ## HOW TO RUN
 
+```bash
 go run ./cmd/api
+```
