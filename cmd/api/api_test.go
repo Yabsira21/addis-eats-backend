@@ -1,0 +1,280 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/Yabsira21/addis-eats-backend/internal/menu"
+	"github.com/Yabsira21/addis-eats-backend/internal/order"
+)
+
+type largeDishStore struct {
+	dishes []menu.Dish
+}
+
+func newLargeDishStore(n int) *largeDishStore {
+	dishes := make([]menu.Dish, n)
+	for i := range n {
+		dishes[i] = menu.Dish{
+			ID:          fmt.Sprintf("d%03d", i+1),
+			Name:        fmt.Sprintf("Dish %03d", i+1),
+			PriceSantim: 10000 + i*100,
+			IsFasting:   i%2 == 0,
+		}
+	}
+	return &largeDishStore{dishes: dishes}
+}
+
+func (s *largeDishStore) All() ([]menu.Dish, error) { return s.dishes, nil }
+func (s *largeDishStore) ByID(id string) (menu.Dish, error) {
+	for _, d := range s.dishes {
+		if d.ID == id {
+			return d, nil
+		}
+	}
+	return menu.Dish{}, menu.ErrNotFound
+}
+func (s *largeDishStore) Filter(q menu.Query) ([]menu.Dish, error) {
+	return menu.ApplyQuery(s.dishes, q), nil
+}
+func (s *largeDishStore) Page(q menu.Query, page, limit int) ([]menu.Dish, int, error) {
+	filtered := menu.ApplyQuery(s.dishes, q)
+	total := len(filtered)
+	offset := (page - 1) * limit
+	if offset >= total {
+		return []menu.Dish{}, total, nil
+	}
+	end := min(offset+limit, total)
+	return filtered[offset:end], total, nil
+}
+func (s *largeDishStore) CursorPage(q menu.Query, after string, limit int) ([]menu.Dish, string, error) {
+	filtered := menu.ApplyQuery(s.dishes, q)
+	start := 0
+	if after != "" {
+		found := false
+		for i, d := range filtered {
+			if d.ID == after {
+				start = i + 1
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, "", menu.ErrInvalidCursor
+		}
+	}
+	if start >= len(filtered) {
+		return []menu.Dish{}, "", nil
+	}
+	end := min(start+limit, len(filtered))
+	out := filtered[start:end]
+	next := ""
+	if end < len(filtered) && len(out) > 0 {
+		next = out[len(out)-1].ID
+	}
+	return out, next, nil
+}
+
+func newTestApp() *application {
+	return &application{
+		logger: log.New(io.Discard, "", 0),
+		dishes: menu.NewMemoryStore(),
+		orders: order.NewMemoryStore(),
+	}
+}
+
+func TestRoutesAndOldMenuRemoved(t *testing.T) {
+	app := newTestApp()
+	h := app.routes()
+
+	req := httptest.NewRequest(http.MethodGet, "/menu", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected /menu to return 404, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/health", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected /v1/health to return 200, got %d", rec.Code)
+	}
+}
+
+func TestDishesCachingAndETag304(t *testing.T) {
+	app := newTestApp()
+	h := app.routes()
+
+	for _, path := range []string{"/v1/dishes", "/v1/dishes/d1"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, rec.Code)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=60" {
+			t.Fatalf("%s: expected Cache-Control public, max-age=60, got %q", path, cc)
+		}
+		etag := rec.Header().Get("ETag")
+		if etag == "" {
+			t.Fatalf("%s: expected non-empty ETag", path)
+		}
+
+		req2 := httptest.NewRequest(http.MethodGet, path, nil)
+		req2.Header.Set("If-None-Match", etag)
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, req2)
+
+		if rec2.Code != http.StatusNotModified {
+			t.Fatalf("%s: expected 304 on matching ETag, got %d", path, rec2.Code)
+		}
+		if rec2.Body.Len() != 0 {
+			t.Fatalf("%s: expected empty body on 304, got %d bytes", path, rec2.Body.Len())
+		}
+	}
+}
+
+func TestDishesOffsetPagination(t *testing.T) {
+	app := &application{
+		logger: log.New(io.Discard, "", 0),
+		dishes: newLargeDishStore(125),
+		orders: order.NewMemoryStore(),
+	}
+	h := app.routes()
+
+	// Default: page=1, limit=20
+	req := httptest.NewRequest(http.MethodGet, "/v1/dishes", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp struct {
+		Data []menu.Dish    `json:"data"`
+		Meta map[string]any `json:"meta"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Data) != 20 {
+		t.Fatalf("expected 20 items by default, got %d", len(resp.Data))
+	}
+	if resp.Meta["total"] != float64(125) || resp.Meta["pages"] != float64(7) {
+		t.Fatalf("unexpected meta: %+v", resp.Meta)
+	}
+
+	// Cap at 100 when limit=1000
+	req = httptest.NewRequest(http.MethodGet, "/v1/dishes?limit=1000", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Data) != 100 || resp.Meta["limit"] != float64(100) {
+		t.Fatalf("expected limit capped at 100, got len=%d meta=%+v", len(resp.Data), resp.Meta)
+	}
+
+	// page=0 returns 400
+	req = httptest.NewRequest(http.MethodGet, "/v1/dishes?page=0", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for page=0, got %d", rec.Code)
+	}
+}
+
+func TestDishesCursorPagination(t *testing.T) {
+	app := newTestApp()
+	h := app.routes()
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/dishes?limit=2&after=d8", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Data []menu.Dish    `json:"data"`
+		Meta map[string]any `json:"meta"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Data) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(resp.Data))
+	}
+	if _, hasTotal := resp.Meta["total"]; hasTotal {
+		t.Fatalf("cursor mode must not include total in meta: %+v", resp.Meta)
+	}
+	if resp.Meta["next_cursor"] == nil || resp.Meta["next_cursor"] == "" {
+		t.Fatalf("expected next_cursor in meta: %+v", resp.Meta)
+	}
+}
+
+func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
+	app := newTestApp()
+	h := app.routes()
+
+	// Create an order
+	body := `{"area":"Bole","phone":"+251911223344","dish_ids":["d1","d2"]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	loc := rec.Header().Get("Location")
+	if loc == "" {
+		t.Fatal("expected Location header")
+	}
+
+	// GET /v1/orders/{id} has Cache-Control: no-store
+	req = httptest.NewRequest(http.MethodGet, loc, nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("expected Cache-Control no-store, got %q", cc)
+	}
+
+	// Missing status -> 400
+	req = httptest.NewRequest(http.MethodPatch, loc, bytes.NewBufferString(`{}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing status, got %d", rec.Code)
+	}
+
+	// Advance placed -> accepted -> cooking -> on_the_way -> delivered
+	for _, next := range []string{"accepted", "cooking", "on_the_way", "delivered"} {
+		payload := fmt.Sprintf(`{"status":%q}`, next)
+		req = httptest.NewRequest(http.MethodPatch, loc, bytes.NewBufferString(payload))
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("transition to %s: expected 200, got %d: %s", next, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Illegal transition delivered -> cooking -> 409 Conflict
+	req = httptest.NewRequest(http.MethodPatch, loc, bytes.NewBufferString(`{"status":"cooking"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for delivered -> cooking, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
