@@ -49,29 +49,12 @@ func writeCacheableJSON(w http.ResponseWriter, r *http.Request, maxAge int, data
 	_, _ = w.Write(js)
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, envelope{
-		"error": map[string]string{
-			"message": message,
-		},
-	})
+func (app *application) ok(w http.ResponseWriter, data envelope) {
+	writeJSON(w, http.StatusOK, data)
 }
 
-func (app *application) badRequest(w http.ResponseWriter, message string) {
-	writeError(w, http.StatusBadRequest, message)
-}
-
-func (app *application) notFound(w http.ResponseWriter, message string) {
-	writeError(w, http.StatusNotFound, message)
-}
-
-func (app *application) conflict(w http.ResponseWriter, message string) {
-	writeError(w, http.StatusConflict, message)
-}
-
-func (app *application) serverError(w http.ResponseWriter, err error) {
-	app.logger.Println("ERROR:", err)
-	writeError(w, http.StatusInternalServerError, "internal error")
+func (app *application) created(w http.ResponseWriter, data envelope) {
+	writeJSON(w, http.StatusCreated, data)
 }
 
 func isIDChar(c rune) bool {

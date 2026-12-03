@@ -4,6 +4,8 @@ import "errors"
 
 var ErrUnservedArea = errors.New("unserved delivery area")
 
+var ServedAreas = []string{"Bole", "Kazanchis", "Piassa", "Megenagna"}
+
 var feeByArea = map[string]int{
 	"Bole":      3000,
 	"Kazanchis": 3500,

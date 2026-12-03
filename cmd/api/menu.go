@@ -5,10 +5,11 @@ import (
 	"net/http"
 
 	"github.com/Yabsira21/addis-eats-backend/internal/menu"
+	"github.com/Yabsira21/addis-eats-backend/internal/validator"
 )
 
 func (app *application) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, envelope{
+	app.ok(w, envelope{
 		"data": map[string]string{
 			"status": "ok",
 		},
@@ -22,6 +23,7 @@ func (app *application) notFoundRoute(w http.ResponseWriter, r *http.Request) {
 func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
 
+	// 1. PARSE query parameters (syntax errors -> 400)
 	var fastingPtr *bool
 	filters := map[string]any{}
 	if qs.Has("fasting") {
@@ -35,36 +37,51 @@ func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sortBy := readString(qs, "sort", "name")
-	if !menu.ValidSort(sortBy) {
-		app.badRequest(w, "unknown sort: "+sortBy)
-		return
-	}
 
 	limit, err := readInt(qs, "limit", 20)
-	if err != nil || limit < 1 {
-		app.badRequest(w, "limit must be a positive number")
+	if err != nil {
+		app.badRequest(w, "limit must be an integer")
 		return
 	}
-	limit = min(limit, 100)
 
+	page, err := readInt(qs, "page", 1)
+	if err != nil {
+		app.badRequest(w, "page must be an integer")
+		return
+	}
+
+	// 2. VALIDATE query parameter values (rule failures -> 422)
+	v := validator.New()
+	v.Check(validator.In(sortBy, "name", "price", "-price"), "sort", "must be one of name, price, -price")
+	v.Check(limit >= 1, "limit", "must be at least 1")
+	if qs.Has("after") {
+		if qs.Has("page") {
+			v.AddError("after", "cannot be combined with page")
+		}
+	} else {
+		v.Check(page >= 1, "page", "must be at least 1")
+	}
+	if !v.Valid() {
+		app.failedValidation(w, v.Errors)
+		return
+	}
+
+	limit = min(limit, 100)
 	q := menu.Query{
 		Fasting: fastingPtr,
 		Sort:    sortBy,
 	}
 
+	// 3. ACT
 	if qs.Has("after") {
-		if qs.Has("page") {
-			app.badRequest(w, "cannot combine page and after parameters")
-			return
-		}
 		after := qs.Get("after")
 		dishes, nextCursor, err := app.dishes.CursorPage(q, after, limit)
 		if errors.Is(err, menu.ErrInvalidCursor) {
-			app.badRequest(w, "unknown after cursor")
+			app.failedValidation(w, map[string]string{"after": "unknown cursor"})
 			return
 		}
 		if err != nil {
-			app.serverError(w, err)
+			app.handleError(w, err)
 			return
 		}
 
@@ -86,15 +103,9 @@ func (app *application) listDishes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, err := readInt(qs, "page", 1)
-	if err != nil || page < 1 {
-		app.badRequest(w, "page must be a positive number")
-		return
-	}
-
 	dishes, total, err := app.dishes.Page(q, page, limit)
 	if err != nil {
-		app.serverError(w, err)
+		app.handleError(w, err)
 		return
 	}
 
@@ -124,12 +135,10 @@ func (app *application) showDish(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dish, err := app.dishes.ByID(id)
-	switch {
-	case errors.Is(err, menu.ErrNotFound):
-		app.notFound(w, "dish not found")
-	case err != nil:
-		app.serverError(w, err)
-	default:
-		writeCacheableJSON(w, r, 60, envelope{"data": dish})
+	if err != nil {
+		app.handleError(w, err)
+		return
 	}
+
+	writeCacheableJSON(w, r, 60, envelope{"data": dish})
 }
