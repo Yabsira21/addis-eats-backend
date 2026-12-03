@@ -16,6 +16,16 @@ type createOrderRequest struct {
 	DishIDs []string `json:"dish_ids"`
 }
 
+func (app *application) listOrders(w http.ResponseWriter, r *http.Request) {
+	orders, err := app.orders.All()
+	if err != nil {
+		app.serverError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, envelope{"data": orders})
+}
+
 func (app *application) createOrder(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1_048_576)
 

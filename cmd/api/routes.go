@@ -7,6 +7,7 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /health", app.health)
 	mux.HandleFunc("GET /menu", app.listDishes)
 	mux.HandleFunc("GET /menu/{id}", app.showDish)
+	mux.HandleFunc("GET /orders", app.listOrders)
 	mux.HandleFunc("POST /orders", app.createOrder)
 	return mux
 }

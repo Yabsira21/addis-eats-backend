@@ -8,8 +8,10 @@ import (
 	"time"
 )
 
+
 type Store interface {
 	Create(o *Order) error
+	All() ([]Order, error)
 }
 
 type MemoryStore struct {
@@ -44,4 +46,17 @@ func (s *MemoryStore) Create(o *Order) error {
 	o.PlacedAt = time.Now().UTC()
 	s.orders[o.ID] = o
 	return nil
+}
+
+func (s *MemoryStore) All() ([]Order, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := make([]Order, 0, len(s.orders))
+	for _, o := range s.orders {
+		if o != nil {
+			out = append(out, *o)
+		}
+	}
+	return out, nil
 }
