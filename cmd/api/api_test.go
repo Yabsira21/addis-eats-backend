@@ -10,8 +10,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Yabsira21/addis-eats-backend/internal/auth"
 	"github.com/Yabsira21/addis-eats-backend/internal/menu"
 	"github.com/Yabsira21/addis-eats-backend/internal/order"
+	"github.com/Yabsira21/addis-eats-backend/internal/user"
 )
 
 type largeDishStore struct {
@@ -86,6 +88,9 @@ func newTestApp() *application {
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		dishes: menu.NewMemoryStore(),
 		orders: order.NewMemoryStore(),
+		users:  user.NewMemoryStore(),
+		auth:   auth.NewService("test-secret-32-bytes-minimum-1234"),
+		tokens: auth.NewMemoryRefreshStore(),
 	}
 }
 
@@ -241,9 +246,15 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 	app := newTestApp()
 	h := app.routes()
 
+	tok, err := app.auth.NewAccessToken(user.User{ID: "u-1", Role: user.RoleCustomer})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	// Create an order with +251 phone and items+quantity
 	body := `{"area":"Bole","phone":"+251911223344","items":[{"dish_id":"d1","quantity":1},{"dish_id":"d2","quantity":2}]}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(body))
+	req.Header.Set("Authorization", "Bearer "+tok)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -257,6 +268,7 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 	// Spaced phone is also accepted after normalization
 	bodySpaced := `{"area":"Bole","phone":"0911 22 33 44","items":[{"dish_id":"d1","quantity":1}]}`
 	req = httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(bodySpaced))
+	req.Header.Set("Authorization", "Bearer "+tok)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -265,6 +277,7 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 
 	// Malformed JSON still returns 400, not 422
 	req = httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(`{"area":"Bole",`))
+	req.Header.Set("Authorization", "Bearer "+tok)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -274,6 +287,7 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 	// Three bad fields in one request -> 422 with all three in fields
 	badBody := `{"area":"Ayat","phone":"x","items":[{"dish_id":"d1","quantity":1},{"dish_id":"d2","quantity":1},{"dish_id":"d3","quantity":25}]}`
 	req = httptest.NewRequest(http.MethodPost, "/v1/orders", bytes.NewBufferString(badBody))
+	req.Header.Set("Authorization", "Bearer "+tok)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -305,6 +319,7 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 
 	// Missing status -> 422
 	req = httptest.NewRequest(http.MethodPatch, loc, bytes.NewBufferString(`{}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -315,6 +330,7 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 	for _, next := range []string{"accepted", "cooking", "on_the_way", "delivered"} {
 		payload := fmt.Sprintf(`{"status":%q}`, next)
 		req = httptest.NewRequest(http.MethodPatch, loc, bytes.NewBufferString(payload))
+		req.Header.Set("Authorization", "Bearer "+tok)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -324,6 +340,7 @@ func TestOrdersNoStoreAndPatchStatus(t *testing.T) {
 
 	// Illegal transition delivered -> cooking -> 409 Conflict
 	req = httptest.NewRequest(http.MethodPatch, loc, bytes.NewBufferString(`{"status":"cooking"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict {

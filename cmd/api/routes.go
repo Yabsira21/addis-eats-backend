@@ -24,15 +24,23 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /v1/metrics", app.showMetrics)
 	mux.Handle("GET /swagger/", httpSwagger.WrapHandler)
 
-	// dishes
+	// auth
+	mux.HandleFunc("POST /v1/auth/login", app.login)
+	mux.HandleFunc("POST /v1/auth/refresh", app.refresh)
+	// mux.HandleFunc("POST /v1/auth/logout", app.logout)
+
+	// dishes (public)
 	mux.HandleFunc("GET /v1/dishes", app.listDishes)
 	mux.HandleFunc("GET /v1/dishes/{id}", app.showDish)
 
-	// orders
-	mux.HandleFunc("POST /v1/orders", app.createOrder)
+	// orders (write routes require authentication)
+	protected := func(h http.HandlerFunc) http.Handler {
+		return app.requireAuth(h)
+	}
+	mux.Handle("POST /v1/orders", protected(app.createOrder))
 	mux.HandleFunc("GET /v1/orders/{id}", app.showOrder)
-	mux.HandleFunc("GET /v1/orders", app.listOrders)
-	mux.HandleFunc("PATCH /v1/orders/{id}", app.updateOrder)
+	mux.Handle("GET /v1/orders", protected(app.listOrders))
+	mux.Handle("PATCH /v1/orders/{id}", protected(app.updateOrder))
 
 	// catch-all JSON 404
 	mux.HandleFunc("/", app.notFoundRoute)

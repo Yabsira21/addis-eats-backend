@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Yabsira21/addis-eats-backend/internal/auth"
 )
 
 type middleware func(http.Handler) http.Handler
@@ -27,6 +29,7 @@ type contextKey string
 const (
 	requestIDKey contextKey = "requestID"
 	loggerKey    contextKey = "logger"
+	userKey      contextKey = "user"
 )
 
 func newRequestID() string {
@@ -238,6 +241,34 @@ func (app *application) recordMetrics(next http.Handler) http.Handler {
 // @Produce      json
 // @Success      200  {object}  MetricsResponse
 // @Router       /v1/metrics [get]
+func userFrom(r *http.Request) (auth.Identity, bool) {
+	id, ok := r.Context().Value(userKey).(auth.Identity)
+	return id, ok
+}
+
+func (app *application) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Authorization")
+
+		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || raw == "" {
+			app.invalidToken(w)
+			return
+		}
+
+		id, err := app.auth.Verify(raw)
+		if err != nil {
+			app.invalidToken(w)
+			return
+		}
+
+		reqLogger := app.loggerFrom(r).With("user_id", id.UserID)
+		ctx := context.WithValue(r.Context(), userKey, id)
+		ctx = context.WithValue(ctx, loggerKey, reqLogger)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func (app *application) showMetrics(w http.ResponseWriter, r *http.Request) {
 	app.ok(w, envelope{"data": app.metrics.snapshot()})
 }

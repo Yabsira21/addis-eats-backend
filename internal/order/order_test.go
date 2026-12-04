@@ -11,7 +11,7 @@ func TestPhoneLogValueRedactsFullNumber(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 
-	o, err := New("Bole", "0911223344", []Item{{DishID: "d1", Name: "Doro Wat", PriceSantim: 18500, Quantity: 1}})
+	o, err := New("u-1", "Bole", "0911223344", []Item{{DishID: "d1", Name: "Doro Wat", PriceSantim: 18500, Quantity: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

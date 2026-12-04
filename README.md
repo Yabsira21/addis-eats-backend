@@ -6,7 +6,14 @@ REST API backend for **Addis Eats** (`v1`).
 
 - **REST Maturity Level:** Level 2 (resources, HTTP methods, and meaningful status codes). Level 3 (HATEOAS hypermedia links) is intentionally omitted because Addis Eats clients are built against this documented contract rather than discovering transitions at runtime; HATEOAS pays off mainly for public APIs whose clients you do not control.
 - **Versioning Strategy:** URL path versioning (`/v1/...`) from the first release. Prefixing with `/v1` makes the version explicit in logs, `curl` calls, and caches. Sunset date for `v1`: **none** (active).
-- **Statelessness & Caching:** No client session state is held in process memory. Public menu reads (`GET /v1/dishes`, `GET /v1/dishes/{id}`) return `Cache-Control: public, max-age=60` and an `ETag` supporting `If-None-Match` (`304 Not Modified`). Order endpoints return `Cache-Control: no-store`.
+- **Statelessness & Caching:** No client session state is held in process memory. Public menu reads (`GET /v1/dishes`, `GET /v1/dishes/{id}`) return `Cache-Control: public, max-age=60` and an `ETag` supporting `If-None-Match` (`304 Not Modified`). Order and auth endpoints return `Cache-Control: no-store`.
+- **Authentication (JWT + Rotating Refresh Tokens):**
+  - Registration is out of scope for the capstone; three users are seeded at startup (`0911223344` customer `Almaz`, `0922334455` courier `Dawit`, `0933445566` restaurant `Kategna`, all with password `password123`).
+  - `POST /v1/auth/login` returns a **15-minute** HS256 JWT `access_token` (`sub`, `role`, `iss`, `aud`, `iat`, `exp`) and a **7-day** opaque single-use `refresh_token` (stored as a SHA-256 hash).
+  - `POST /v1/auth/refresh` rotates the refresh token (deletes the old one and issues a new pair).
+  - `POST /v1/auth/logout` deletes the refresh token. **What remains valid:** the stateless JWT access token cannot be withdrawn and remains valid until its remaining 15-minute `exp` expires; refreshing is immediately blocked.
+  - **Client Token Storage Trade-off:** The recommended client design keeps the short-lived `access_token` in memory and the `refresh_token` in `localStorage` (common compromise) or an `httpOnly` `SameSite` cookie (strongest, requires CSRF protection). Keeping the refresh token in `localStorage` accepts the risk that an XSS vulnerability on the frontend would expose the refresh token.
+  - `JWT_SECRET` must be set in the environment before starting the server (`main` refuses to start if missing).
 
 ---
 
@@ -306,5 +313,6 @@ Cursor pagination (`?after={id}&limit=20`) would be the better choice for a fast
 ## HOW TO RUN
 
 ```bash
+$env:JWT_SECRET="your-32-byte-random-secret"
 go run ./cmd/api
 ```

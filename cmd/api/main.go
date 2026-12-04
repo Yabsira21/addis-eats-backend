@@ -7,20 +7,29 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Yabsira21/addis-eats-backend/internal/auth"
 	"github.com/Yabsira21/addis-eats-backend/internal/menu"
 	"github.com/Yabsira21/addis-eats-backend/internal/order"
+	"github.com/Yabsira21/addis-eats-backend/internal/user"
 )
 
-// @title           Addis Eats API
-// @version         1.0
-// @description     Food delivery API for Addis Ababa. Enabled at /swagger/ because the API is public by design.
-// @host            localhost:8080
-// @BasePath        /
+// @title                       Addis Eats API
+// @version                     1.0
+// @description                 Food delivery API for Addis Ababa. Enabled at /swagger/ because the API is public by design.
+// @host                        localhost:8080
+// @BasePath                    /
+// @securityDefinitions.apikey  BearerAuth
+// @in                          header
+// @name                        Authorization
+// @description                 Enter "Bearer {access_token}"
 
 type application struct {
 	logger  *slog.Logger
 	dishes  menu.DishReader
 	orders  order.Store
+	users   user.Store
+	auth    *auth.Service
+	tokens  auth.RefreshStore
 	origins []string
 	metrics *metricsStore
 }
@@ -62,10 +71,19 @@ func main() {
 
 	logger := newLogger(env)
 
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		logger.Error("JWT_SECRET environment variable must be set")
+		os.Exit(1)
+	}
+
 	app := &application{
 		logger:  logger,
 		dishes:  menu.NewMemoryStore(),
 		orders:  order.NewMemoryStore(),
+		users:   user.NewMemoryStore(),
+		auth:    auth.NewService(jwtSecret),
+		tokens:  auth.NewMemoryRefreshStore(),
 		origins: parseOrigins(os.Getenv("CORS_TRUSTED_ORIGINS")),
 		metrics: newMetricsStore(),
 	}

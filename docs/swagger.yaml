@@ -1,5 +1,10 @@
 basePath: /
 definitions:
+  main.AuthResponse:
+    properties:
+      data:
+        $ref: '#/definitions/main.tokenPairData'
+    type: object
   main.Courier:
     properties:
       available:
@@ -118,6 +123,13 @@ definitions:
       data:
         $ref: '#/definitions/main.HealthData'
     type: object
+  main.LogoutResponse:
+    properties:
+      data:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   main.MetricsResponse:
     properties:
       data:
@@ -161,6 +173,16 @@ definitions:
       error:
         $ref: '#/definitions/main.ValidationErrorDetail'
     type: object
+  main.authUserSummary:
+    properties:
+      id:
+        example: u-1
+        type: string
+      role:
+        allOf:
+        - $ref: '#/definitions/user.Role'
+        example: customer
+    type: object
   main.createOrderRequest:
     properties:
       area:
@@ -172,6 +194,15 @@ definitions:
       phone:
         type: string
     type: object
+  main.loginRequest:
+    properties:
+      password:
+        example: password123
+        type: string
+      phone:
+        example: "0911223344"
+        type: string
+    type: object
   main.orderItemRequest:
     properties:
       dish_id:
@@ -179,12 +210,35 @@ definitions:
       quantity:
         type: integer
     type: object
+  main.refreshRequest:
+    properties:
+      refresh_token:
+        example: rt_...
+        type: string
+    type: object
   main.routeMetric:
     properties:
       requests:
         type: integer
       total_duration_ms:
         type: integer
+    type: object
+  main.tokenPairData:
+    properties:
+      access_token:
+        example: eyJhbGciOiJIUzI1NiIs...
+        type: string
+      expires_in:
+        example: 900
+        type: integer
+      refresh_token:
+        example: rt_9f2c8a...
+        type: string
+      token_type:
+        example: Bearer
+        type: string
+      user:
+        $ref: '#/definitions/main.authUserSummary'
     type: object
   main.updateOrderRequest:
     properties:
@@ -231,6 +285,8 @@ definitions:
         $ref: '#/definitions/order.Status'
       total_santim:
         type: integer
+      user_id:
+        type: string
     type: object
   order.Status:
     enum:
@@ -248,6 +304,16 @@ definitions:
     - OnTheWay
     - Delivered
     - Cancelled
+  user.Role:
+    enum:
+    - customer
+    - courier
+    - restaurant
+    type: string
+    x-enum-varnames:
+    - RoleCustomer
+    - RoleCourier
+    - RoleRestaurant
 host: localhost:8080
 info:
   contact: {}
@@ -256,6 +322,115 @@ info:
   title: Addis Eats API
   version: "1.0"
 paths:
+  /v1/auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Authenticate with phone and password to receive a 15-minute JWT
+        access token and a 7-day rotating refresh token.
+      parameters:
+      - description: Login credentials
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/main.loginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.AuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/main.ValidationErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
+      summary: Log in
+      tags:
+      - auth
+  /v1/auth/logout:
+    post:
+      consumes:
+      - application/json
+      description: Revoke the provided refresh token. Any previously issued access
+        token remains valid until its 15-minute expiry.
+      parameters:
+      - description: Refresh token to revoke
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/main.refreshRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.LogoutResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/main.ValidationErrorResponse'
+      summary: Log out
+      tags:
+      - auth
+  /v1/auth/refresh:
+    post:
+      consumes:
+      - application/json
+      description: Exchange a valid refresh token for a new access/refresh pair (single-use
+        rotation).
+      parameters:
+      - description: Refresh token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/main.refreshRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.AuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/main.ValidationErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
+      summary: Refresh access token
+      tags:
+      - auth
   /v1/couriers:
     get:
       description: List couriers with optional availability and zone filters, paginated
@@ -516,6 +691,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/main.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
         "422":
           description: Unprocessable Entity
           schema:
@@ -524,6 +703,8 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/main.ErrorResponse'
+      security:
+      - BearerAuth: []
       summary: Place an order
       tags:
       - orders
@@ -581,6 +762,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/main.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/main.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -597,7 +782,15 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/main.ErrorResponse'
+      security:
+      - BearerAuth: []
       summary: Update order status
       tags:
       - orders
+securityDefinitions:
+  BearerAuth:
+    description: Enter "Bearer {access_token}"
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"

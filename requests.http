@@ -3,6 +3,31 @@
 ### Health check
 GET {{baseUrl}}/v1/health
 
+### Login (customer Almaz -> returns access_token + refresh_token)
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{
+  "phone": "+251911223344",
+  "password": "password123"
+}
+
+### Refresh token (single-use rotation)
+POST {{baseUrl}}/v1/auth/refresh
+Content-Type: application/json
+
+{
+  "refresh_token": "replace-with-refresh-token"
+}
+
+### Logout (revokes refresh_token)
+POST {{baseUrl}}/v1/auth/logout
+Content-Type: application/json
+
+{
+  "refresh_token": "replace-with-refresh-token"
+}
+
 ### List dishes (default offset pagination: page=1, limit=20)
 GET {{baseUrl}}/v1/dishes
 
@@ -21,8 +46,9 @@ GET {{baseUrl}}/v1/dishes?limit=3&after=d2
 ### Show single dish (returns Cache-Control and ETag)
 GET {{baseUrl}}/v1/dishes/d1
 
-### Create order with +251 phone and items+quantity (returns 201 + Location: /v1/orders/{id})
+### Create order with +251 phone and items+quantity (requires Bearer token -> 201 + Location: /v1/orders/{id})
 POST {{baseUrl}}/v1/orders
+Authorization: Bearer replace-with-access-token
 Content-Type: application/json
 
 {

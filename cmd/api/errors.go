@@ -30,6 +30,14 @@ func (app *application) conflict(w http.ResponseWriter, message string) {
 	writeError(w, http.StatusConflict, message)
 }
 
+func (app *application) invalidCredentials(w http.ResponseWriter) {
+	writeError(w, http.StatusUnauthorized, "invalid credentials")
+}
+
+func (app *application) invalidToken(w http.ResponseWriter) {
+	writeError(w, http.StatusUnauthorized, "invalid or missing authentication token")
+}
+
 func (app *application) failedValidation(w http.ResponseWriter, fields map[string]string) {
 	writeJSON(w, http.StatusUnprocessableEntity, envelope{
 		"error": map[string]any{

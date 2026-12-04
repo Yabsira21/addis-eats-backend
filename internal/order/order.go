@@ -35,6 +35,7 @@ type Item struct {
 
 type Order struct {
 	ID          string    `json:"id"`
+	UserID      string    `json:"user_id"`
 	Area        string    `json:"area"`
 	Phone       Phone     `json:"phone"`
 	Items       []Item    `json:"items"`
@@ -47,6 +48,7 @@ type Order struct {
 func (o Order) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("id", o.ID),
+		slog.String("user_id", o.UserID),
 		slog.String("area", o.Area),
 		slog.Any("phone", o.Phone),
 		slog.String("status", o.Status.String()),
@@ -56,7 +58,7 @@ func (o Order) LogValue() slog.Value {
 }
 
 // New constructs an Order and enforces the non-empty items invariant.
-func New(area, phone string, items []Item) (Order, error) {
+func New(userID, area, phone string, items []Item) (Order, error) {
 	// Deliberately duplicated from request validation: non-HTTP callers (importers, jobs)
 	// must also be prevented from constructing an empty order.
 	if len(items) == 0 {
@@ -66,6 +68,7 @@ func New(area, phone string, items []Item) (Order, error) {
 	}
 
 	return Order{
+		UserID: userID,
 		Area:   area,
 		Phone:  Phone(phone),
 		Items:  items,

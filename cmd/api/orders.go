@@ -86,11 +86,13 @@ func (app *application) listOrders(w http.ResponseWriter, r *http.Request) {
 // @Summary      Place an order
 // @Description  Create a new order, normalize phone/area, validate items and quantities, and compute total in santim.
 // @Tags         orders
+// @Security     BearerAuth
 // @Accept       json
 // @Produce      json
 // @Param        body  body      createOrderRequest  true  "Order payload"
 // @Success      201   {object}  OrderResponse
 // @Failure      400   {object}  ErrorResponse
+// @Failure      401   {object}  ErrorResponse
 // @Failure      422   {object}  ValidationErrorResponse
 // @Failure      500   {object}  ErrorResponse
 // @Router       /v1/orders [post]
@@ -139,7 +141,13 @@ func (app *application) createOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	o, err := order.New(in.Area, in.Phone, items)
+	identity, ok := userFrom(r)
+	if !ok {
+		app.invalidToken(w)
+		return
+	}
+
+	o, err := order.New(identity.UserID, in.Area, in.Phone, items)
 	if err != nil {
 		app.handleError(w, r, err)
 		return
@@ -189,12 +197,14 @@ func (app *application) showOrder(w http.ResponseWriter, r *http.Request) {
 // @Summary      Update order status
 // @Description  Advance an order's status along the state machine.
 // @Tags         orders
+// @Security     BearerAuth
 // @Accept       json
 // @Produce      json
 // @Param        id    path      string              true  "Order ID"
 // @Param        body  body      updateOrderRequest  true  "Status update"
 // @Success      200   {object}  OrderResponse
 // @Failure      400   {object}  ErrorResponse
+// @Failure      401   {object}  ErrorResponse
 // @Failure      404   {object}  ErrorResponse
 // @Failure      409   {object}  ErrorResponse
 // @Failure      422   {object}  ValidationErrorResponse
