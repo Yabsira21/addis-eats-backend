@@ -38,6 +38,10 @@ func (app *application) invalidToken(w http.ResponseWriter) {
 	writeError(w, http.StatusUnauthorized, "invalid or missing authentication token")
 }
 
+func (app *application) forbidden(w http.ResponseWriter) {
+	writeError(w, http.StatusForbidden, "you do not have permission to access this resource")
+}
+
 func (app *application) failedValidation(w http.ResponseWriter, fields map[string]string) {
 	writeJSON(w, http.StatusUnprocessableEntity, envelope{
 		"error": map[string]any{
